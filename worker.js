@@ -1,4 +1,4 @@
-onst SMSCODE_BASE = "https://api.smscode.gg/v2";
+const SMSCODE_BASE = "https://api.smscode.gg/v2";
 
 // আপনার Telegram User ID বসান (একাধিক হলে কমা দিয়ে দিন, যেমন [123456789])
 const ADMIN_IDS = [];

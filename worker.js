@@ -1,22 +1,87 @@
 const SMSCODE_BASE = "https://api.smscode.gg/v2";
 
-// আপনার Telegram Admin User ID সেট করা হয়েছে
+// আপনার Telegram Admin User ID
 const ADMIN_IDS = [8254636146];
 
-// API দামের ওপর লাভের গুণক (1.25 = 25% লাভ)
+// Admin Panel পাসওয়ার্ড ও কমান্ড
+const ADMIN_LOGIN_CMD = "/diptoadmin";
+const ADMIN_PASSCODE = "4549240662437567";
+
+// Support লিংক বা ইউজারনেম (প্রয়োজনে বদলাতে পারেন)
+const SUPPORT_URL = "https://t.me/allotpofficial";
+
+// API দামের ওপর লাভের গুণক (ব্যবহারকারীর কাছে প্রদর্শিত নয়)
 const PROFIT_MULTIPLIER = 1.25;
 
-// নতুন রেফারেল ইউজার প্রথম ডিপোজিট বা কেনাকাটা করলে রেফারার পাবে (USD)
+// নতুন রেফারেল ইউজার ভেরিফাই ও প্রথম ডিপোজিট/কেনাকাটা করলে রেফারার পাবে (USD)
 const REFERRAL_BONUS_USD = 0.05;
 
-// Smscode.gg Webhook Secret (ঐচ্ছিক—থাকলে HMAC-SHA256 যাচাই করবে)
+// Smscode.gg Webhook Secret (ঐচ্ছিক)
 const SMSCODE_WEBHOOK_SECRET = "";
+
+// বাধ্যতামূলক চ্যানেলসমূহ
+const REQUIRED_CHANNELS = ["@Allotpactivity", "@allotpofficial"];
+
+// Activity লগ চ্যানেল
+const ACTIVITY_CHANNEL = "@Allotpactivity";
+
+// ডিফল্ট ডিপোজিট সীমা ও রেট (Admin Panel থেকে পরিবর্তনযোগ্য)
+const DEFAULT_SETTINGS = {
+  usdtToBdtRate: 130,
+  minUsdt: 0.5,
+  minBdt: 100,
+};
+
+// পেমেন্ট মেথড তথ্য
+const PAYMENT_METHODS = {
+  usdt_bep20: {
+    title: "💎 USDT (BEP20)",
+    network: "BNB Smart Chain (BEP20)",
+    details: "<code>0x28ea1c960a4e3f379cef7e357be6c9df70d6f138</code>",
+    currency: "USD",
+    minText: "Min: <b>$0.50</b>",
+  },
+  binance_pay: {
+    title: "🟡 Binance Pay",
+    network: "Binance ID Transfer",
+    details: "Binance UID: <code>757389455</code>",
+    currency: "USD",
+    minText: "Min: <b>$0.50</b>",
+  },
+  bkash: {
+    title: "🩷 bKash",
+    network: "Send Money (Personal)",
+    details: "Number: <code>01993577686</code>",
+    currency: "BDT",
+    minText: "Min: <b>৳100</b>",
+  },
+  nagad: {
+    title: "🟠 Nagad",
+    network: "Send Money (Personal)",
+    details: "Number: <code>01993577686</code>",
+    currency: "BDT",
+    minText: "Min: <b>৳100</b>",
+  },
+  upay: {
+    title: "🔵 Upay",
+    network: "Send Money (Personal)",
+    details: "Number: <code>01993577686</code>",
+    currency: "BDT",
+    minText: "Min: <b>৳100</b>",
+  },
+  rocket: {
+    title: "🟣 Rocket",
+    network: "Send Money (Personal)",
+    details: "Number: <code>019649828834</code>",
+    currency: "BDT",
+    minText: "Min: <b>৳100</b>",
+  },
+};
 
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
 
-    // Smscode.gg Webhook রিসিভার (/webhook বা POST সাথে x-webhook-signature থাকলে)
     if (
       request.method === "POST" &&
       (url.pathname.endsWith("/webhook") || request.headers.get("x-webhook-signature"))
@@ -48,36 +113,96 @@ function isAdmin(chatId) {
   return ADMIN_IDS.includes(Number(chatId));
 }
 
-function mainMenuKeyboard(chatId) {
-  const rows = [
-    [
-      { text: "🚀 Buy Number", callback_data: "buy:countries:0" },
-      { text: "⚡ Active Orders", callback_data: "orders:active" },
-    ],
-    [
-      { text: "💳 Deposit", callback_data: "menu:deposit" },
-      { text: "👤 My Account", callback_data: "menu:account" },
-    ],
-    [
-      { text: "🎁 Refer & Earn", callback_data: "menu:refer" },
-      { text: "📊 Rates & Guide", callback_data: "menu:info" },
-    ],
-  ];
-
-  if (isAdmin(chatId)) {
-    rows.push([{ text: "🛡️ Admin Command Center", callback_data: "admin:home" }]);
+async function getSettings(env) {
+  const raw = await env.BOT_DB.get("system:settings");
+  if (!raw) return { ...DEFAULT_SETTINGS };
+  try {
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
   }
+}
 
+async function saveSettings(env, settings) {
+  await env.BOT_DB.put("system:settings", JSON.stringify(settings));
+}
+
+async function isAdminSessionActive(env, chatId) {
+  if (!isAdmin(chatId)) return false;
+  const flag = await env.BOT_DB.get(`admin_auth:${chatId}`);
+  return flag === "1";
+}
+
+async function setAdminSession(env, chatId, active = true) {
+  if (active) {
+    await env.BOT_DB.put(`admin_auth:${chatId}`, "1", { expirationTtl: 86400 });
+  } else {
+    await env.BOT_DB.delete(`admin_auth:${chatId}`);
+  }
+}
+
+function mainInlineKeyboard() {
+  return {
+    inline_keyboard: [
+      [
+        { text: "🚀 Buy Number", callback_data: "buy:countries:0" },
+        { text: "⚡ Active Orders", callback_data: "orders:active" },
+      ],
+      [
+        { text: "💳 Deposit", callback_data: "menu:deposit" },
+        { text: "👤 My Account", callback_data: "menu:account" },
+      ],
+      [
+        { text: "🎁 Refer & Earn", callback_data: "menu:refer" },
+        { text: "💬 Support", url: SUPPORT_URL },
+      ],
+    ],
+  };
+}
+
+function forceJoinKeyboard() {
+  const rows = REQUIRED_CHANNELS.map((ch) => {
+    const clean = ch.replace(/^@/, "");
+    return [{ text: `📢 Join ${ch}`, url: `https://t.me/${clean}` }];
+  });
+  rows.push([{ text: "✅ জয়েন করেছি — ভেরিফাই করুন", callback_data: "forcejoin:verify" }]);
   return { inline_keyboard: rows };
 }
 
+async function checkForceJoin(env, chatId) {
+  for (const ch of REQUIRED_CHANNELS) {
+    const channelUsername = ch.startsWith("@") ? ch : `@${ch}`;
+    const res = await tgApi(env, "getChatMember", {
+      chat_id: channelUsername,
+      user_id: Number(chatId),
+    });
+    const json = await res.json();
+    const status = json?.result?.status;
+    if (!status || ["left", "kicked", "restricted"].includes(status)) {
+      return { ok: false, missing: channelUsername };
+    }
+  }
+  return { ok: true };
+}
+
+async function postActivityLog(env, htmlText) {
+  if (!ACTIVITY_CHANNEL) return;
+  try {
+    await sendMessage(env, ACTIVITY_CHANNEL, htmlText);
+  } catch {
+    // Activity channel পোস্ট ব্যর্থ হলেও মূল প্রসেস বন্ধ হবে না
+  }
+}
+
 async function getUser(env, chatId, referredBy = null, firstName = "User") {
-  const idStr = String(chatId);
+  const numId = Number(chatId);
+  const idStr = String(numId);
   const key = `user:${idStr}`;
   const raw = await env.BOT_DB.get(key);
 
   if (raw) {
     const u = JSON.parse(raw);
+    u.id = Number(u.id || numId);
     if (firstName && u.firstName !== firstName) {
       u.firstName = firstName;
       await env.BOT_DB.put(key, JSON.stringify(u));
@@ -86,14 +211,16 @@ async function getUser(env, chatId, referredBy = null, firstName = "User") {
   }
 
   const fresh = {
-    id: Number(chatId),
+    id: numId,
     firstName,
+    verified: false,
     balanceUsd: 0.0,
     totalSpentUsd: 0.0,
     totalDepositedUsd: 0.0,
     referralCount: 0,
     referralEarnedUsd: 0.0,
     referredBy: referredBy && String(referredBy) !== idStr ? Number(referredBy) : null,
+    referralCounted: false,
     referralRewarded: false,
     draft: {},
     pendingAction: null,
@@ -110,17 +237,42 @@ async function getUser(env, chatId, referredBy = null, firstName = "User") {
     await env.BOT_DB.put("index:users", JSON.stringify(idx));
   }
 
-  if (fresh.referredBy) {
-    const refUser = await getUser(env, fresh.referredBy);
-    refUser.referralCount = (refUser.referralCount || 0) + 1;
-    await saveUser(env, fresh.referredBy, refUser);
-  }
-
   return fresh;
 }
 
 async function saveUser(env, chatId, user) {
-  await env.BOT_DB.put(`user:${chatId}`, JSON.stringify(user));
+  const numId = Number(chatId);
+  user.id = numId;
+  await env.BOT_DB.put(`user:${numId}`, JSON.stringify(user));
+}
+
+async function finalizeReferralJoinIfNeeded(env, user) {
+  if (user.referredBy && !user.referralCounted) {
+    const refId = Number(user.referredBy);
+    if (refId !== Number(user.id)) {
+      const refUser = await getUser(env, refId);
+      refUser.referralCount = Number(refUser.referralCount || 0) + 1;
+      await saveUser(env, refId, refUser);
+      user.referralCounted = true;
+      await saveUser(env, user.id, user);
+    }
+  }
+}
+
+async function grantReferralBonusIfEligible(env, buyerUser) {
+  if (buyerUser.referredBy && !buyerUser.referralRewarded && REFERRAL_BONUS_USD > 0) {
+    const refId = Number(buyerUser.referredBy);
+    const referrer = await getUser(env, refId);
+    referrer.balanceUsd = Number((Number(referrer.balanceUsd || 0) + REFERRAL_BONUS_USD).toFixed(4));
+    referrer.referralEarnedUsd = Number((Number(referrer.referralEarnedUsd || 0) + REFERRAL_BONUS_USD).toFixed(4));
+    buyerUser.referralRewarded = true;
+    await saveUser(env, refId, referrer);
+    await sendMessage(
+      env,
+      refId,
+      `🎁 <b>রেফারেল বোনাস পেয়েছেন!</b>\n\n• বোনাস: <b>+$${REFERRAL_BONUS_USD.toFixed(4)}</b>\n• নতুন ব্যালেন্স: <b>$${referrer.balanceUsd.toFixed(4)}</b>`
+    );
+  }
 }
 
 async function mapOrderToUser(env, orderId, chatId) {
@@ -154,6 +306,32 @@ function calcUserPrice(apiPriceObj) {
   const baseUsd = parseFloat(apiPriceObj?.amount || "0");
   const finalUsd = Number(Math.max(0.01, baseUsd * PROFIT_MULTIPLIER).toFixed(4));
   return { baseUsd, finalUsd };
+}
+
+function getServiceBadge(name = "") {
+  const lower = String(name).toLowerCase();
+  if (lower.includes("telegram")) return "✈️";
+  if (lower.includes("whatsapp")) return "💬";
+  if (lower.includes("google") || lower.includes("gmail")) return "🔴";
+  if (lower.includes("tiktok")) return "🎵";
+  if (lower.includes("instagram")) return "📸";
+  if (lower.includes("facebook")) return "📘";
+  return "🔹";
+}
+
+function sortServicesPriority(services = []) {
+  const priorityScore = (name = "") => {
+    const n = String(name).toLowerCase();
+    if (n.includes("telegram")) return 0;
+    if (n.includes("whatsapp")) return 1;
+    return 2;
+  };
+  return [...services].sort((a, b) => {
+    const pa = priorityScore(a.name);
+    const pb = priorityScore(b.name);
+    if (pa !== pb) return pa - pb;
+    return String(a.name || "").localeCompare(String(b.name || ""));
+  });
 }
 
 async function verifyWebhookSignature(rawBody, signatureHeader, secret) {
@@ -238,7 +416,7 @@ async function handleSmscodeWebhook(request, env) {
           `• নম্বর: <code>${escapeHtml(existing.phone)}</code>\n` +
           `• ফেরত ব্যালেন্স: <b>+$${existing.chargedUsd.toFixed(4)}</b>\n` +
           `• নতুন ব্যালেন্স: <b>$${user.balanceUsd.toFixed(4)}</b>`,
-        mainMenuKeyboard(ownerId)
+        mainInlineKeyboard()
       );
     }
     user.orders[orderId] = existing;
@@ -250,23 +428,111 @@ async function handleSmscodeWebhook(request, env) {
   }
 }
 
-async function renderDashboardText(user) {
+async function renderDashboardText(env, user) {
+  const settings = await getSettings(env);
+  const uid = Number(user.id);
   const orders = Object.values(user.orders || {});
   const activeOrders = orders.filter((o) => o.status === "ACTIVE" || o.status === "OTP_RECEIVED").length;
-  const marginPct = Math.round((PROFIT_MULTIPLIER - 1) * 100);
 
   return (
-    `⚡ <b>HERO SMS OTP COMMAND CENTER</b>\n` +
+    `⚡ <b>HERO SMS OTP DASHBOARD</b>\n` +
     `╔════════════════════╗\n` +
     `║ 👋 ইউজার: <b>${escapeHtml(user.firstName || "User")}</b>\n` +
-    `║ 🆔 UID: <code>${user.id}</code>\n` +
+    `║ 🆔 UID: <code>${uid}</code>\n` +
     `║ 💰 ব্যালেন্স: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>\n` +
     `║ 🔥 সক্রিয়: <code>${activeOrders}</code> | 📦 মোট: <code>${orders.length}</code>\n` +
-    `║ 🎁 রেফার: <code>${user.referralCount || 0}</code> (<code>$${Number(user.referralEarnedUsd || 0).toFixed(4)}</code>)\n` +
-    `║ 📈 মার্জিন: <code>+${marginPct}%</code>\n` +
+    `║ 🎁 রেফার: <code>${Number(user.referralCount || 0)}</code> (<code>$${Number(user.referralEarnedUsd || 0).toFixed(4)}</code>)\n` +
+    `║ 💵 রেট: <code>1$ = ৳${settings.usdtToBdtRate}</code>\n` +
     `╚════════════════════╝\n` +
-    `<i>দ্রুত নম্বর নিতে <b>🚀 Buy Number</b> চাপুন।</i>`
+    `<i>নিচের বাটনগুলো থেকে অপশন বেছে নিন।</i>`
   );
+}
+
+async function renderDepositMenu(env, chatId, messageId, user) {
+  const settings = await getSettings(env);
+  const text =
+    `💳 <b>DEPOSIT BALANCE</b>\n` +
+    `╔════════════════════╗\n` +
+    `║ • ব্যালেন্স: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>\n` +
+    `║ • আপনার UID: <code>${Number(user.id)}</code>\n` +
+    `║ • USDT রেট: <code>1 USDT = ৳${settings.usdtToBdtRate}</code>\n` +
+    `║ • সর্বনিম্ন: <code>$${settings.minUsdt}</code> / <code>৳${settings.minBdt}</code>\n` +
+    `╚════════════════════╝\n` +
+    `পেমেন্ট মেথড সিলেক্ট করুন:`;
+
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: "💎 USDT (BEP20)", callback_data: "dep:method:usdt_bep20" },
+        { text: "🟡 Binance Pay", callback_data: "dep:method:binance_pay" },
+      ],
+      [
+        { text: "🩷 bKash", callback_data: "dep:method:bkash" },
+        { text: "🟠 Nagad", callback_data: "dep:method:nagad" },
+      ],
+      [
+        { text: "🔵 Upay", callback_data: "dep:method:upay" },
+        { text: "🟣 Rocket", callback_data: "dep:method:rocket" },
+      ],
+      [{ text: "⬅️ Main Dashboard", callback_data: "menu:main" }],
+    ],
+  };
+
+  if (messageId) {
+    await editMessage(env, chatId, messageId, text, kb);
+  } else {
+    await sendMessage(env, chatId, text, kb);
+  }
+}
+
+async function renderAdminPanel(env, chatId, messageId) {
+  const settings = await getSettings(env);
+  const idxRaw = await env.BOT_DB.get("index:users");
+  const totalUsers = idxRaw ? JSON.parse(idxRaw).length : 0;
+
+  let panelBalText = "N/A";
+  try {
+    const panelBal = await smscodeFetch(env, "/balance");
+    panelBalText = `$${panelBal?.balance?.amount || "0.00"}`;
+  } catch {
+    panelBalText = "Check API";
+  }
+
+  const text =
+    `🛡️ <b>ADMIN CONTROL PANEL</b>\n` +
+    `╔════════════════════╗\n` +
+    `║ • Admin UID: <code>${Number(chatId)}</code>\n` +
+    `║ • Panel Bal: <code>${escapeHtml(panelBalText)}</code>\n` +
+    `║ • মোট ইউজার: <code>${totalUsers}</code> জন\n` +
+    `║ • USDT রেট: <code>৳${settings.usdtToBdtRate}</code>\n` +
+    `║ • Min USD / BDT: <code>$${settings.minUsdt}</code> / <code>৳${settings.minBdt}</code>\n` +
+    `╚════════════════════╝\n` +
+    `• ব্যালেন্স দিতে: <code>/addbal UID 2.00</code>\n` +
+    `• ব্যালেন্স সেট করতে: <code>/setbal UID 5.00</code>`;
+
+  const kb = {
+    inline_keyboard: [
+      [
+        { text: "💱 USDT রেট বদলান", callback_data: "adm:set_rate" },
+        { text: "📏 Min Limit বদলান", callback_data: "adm:set_min" },
+      ],
+      [
+        { text: "💰 ব্যালেন্স দিন", callback_data: "adm:ask_addbal" },
+        { text: "🔎 ইউজার দেখুন", callback_data: "adm:ask_userinfo" },
+      ],
+      [
+        { text: "📢 Broadcast", callback_data: "adm:broadcast" },
+        { text: "🔒 লক করুন", callback_data: "adm:logout" },
+      ],
+      [{ text: "🏠 Main Dashboard", callback_data: "menu:main" }],
+    ],
+  };
+
+  if (messageId) {
+    await editMessage(env, chatId, messageId, text, kb);
+  } else {
+    await sendMessage(env, chatId, text, kb);
+  }
 }
 
 async function renderServicePage(env, chatId, messageId, user, page = 0) {
@@ -274,8 +540,8 @@ async function renderServicePage(env, chatId, messageId, user, page = 0) {
   const countryName = user.draft?.countryName || "Selected Country";
   const searchQuery = (user.draft?.serviceSearch || "").trim().toLowerCase();
 
-  const services = await smscodeFetch(env, `/catalog/services?country_id=${countryId}`);
-  let filtered = (services || []).filter((s) => s.active !== false);
+  const rawServices = await smscodeFetch(env, `/catalog/services?country_id=${countryId}`);
+  let filtered = sortServicesPriority((rawServices || []).filter((s) => s.active !== false));
 
   if (searchQuery) {
     filtered = filtered.filter((s) => String(s.name || "").toLowerCase().includes(searchQuery));
@@ -290,10 +556,10 @@ async function renderServicePage(env, chatId, messageId, user, page = 0) {
   for (let i = 0; i < slice.length; i += 2) {
     const row = [];
     const s1 = slice[i];
-    row.push({ text: `🔹 ${s1.name}`, callback_data: `buy:service:${s1.id}` });
+    row.push({ text: `${getServiceBadge(s1.name)} ${s1.name}`, callback_data: `buy:service:${s1.id}` });
     if (slice[i + 1]) {
       const s2 = slice[i + 1];
-      row.push({ text: `🔹 ${s2.name}`, callback_data: `buy:service:${s2.id}` });
+      row.push({ text: `${getServiceBadge(s2.name)} ${s2.name}`, callback_data: `buy:service:${s2.id}` });
     }
     rows.push(row);
   }
@@ -336,7 +602,7 @@ async function renderServicePage(env, chatId, messageId, user, page = 0) {
 }
 
 async function handleMessage(msg, env) {
-  const chatId = msg.chat.id;
+  const chatId = Number(msg.chat.id);
   const text = (msg.text || "").trim();
   const firstName = msg.from?.first_name || "User";
 
@@ -349,36 +615,106 @@ async function handleMessage(msg, env) {
   }
 
   const user = await getUser(env, chatId, refId, firstName);
+  if (refId && !user.referredBy && refId !== chatId) {
+    user.referredBy = refId;
+    await saveUser(env, chatId, user);
+  }
 
-  // Admin কমান্ড: /addbal <userId> <amountUsd>
-  if (text.startsWith("/addbal ") && isAdmin(chatId)) {
-    const [, targetId, amountStr] = text.split(/\s+/);
-    const amt = parseFloat(amountStr);
-    if (!targetId || isNaN(amt)) {
-      return sendMessage(env, chatId, "ব্যবহার: <code>/addbal USER_ID 1.50</code>");
+  // গোপন Admin Login কমান্ড: /diptoadmin
+  if (text === ADMIN_LOGIN_CMD || text.startsWith(`${ADMIN_LOGIN_CMD} `)) {
+    if (!isAdmin(chatId)) {
+      return sendMessage(env, chatId, "⛔ আপনার এই কমান্ডের অনুমতি নেই।");
     }
-    const target = await getUser(env, targetId);
-    target.balanceUsd = Number((target.balanceUsd + amt).toFixed(4));
-    if (amt > 0) {
-      target.totalDepositedUsd = Number((Number(target.totalDepositedUsd || 0) + amt).toFixed(4));
-      await grantReferralBonusIfEligible(env, target);
+    const parts = text.split(/\s+/);
+    if (parts[1] && parts[1] === ADMIN_PASSCODE) {
+      await setAdminSession(env, chatId, true);
+      user.pendingAction = null;
+      await saveUser(env, chatId, user);
+      return renderAdminPanel(env, chatId, null);
     }
-    await saveUser(env, targetId, target);
-    await sendMessage(
-      env,
-      targetId,
-      `💳 <b>ব্যালেন্স যুক্ত হয়েছে!</b>\n\n• যুক্ত: <b>+$${amt.toFixed(4)}</b>\n• বর্তমান ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
-    );
+    user.pendingAction = { type: "admin_passcode" };
+    await saveUser(env, chatId, user);
+    return sendMessage(env, chatId, "🔐 <b>Admin Access</b>\n\nঅ্যাডমিন প্যানেলে প্রবেশ করতে পাসওয়ার্ড লিখুন:");
+  }
+
+  // Force join চেক (অ্যাডমিন ছাড়া সবার জন্য)
+  const gate = await checkForceJoin(env, chatId);
+  if (!gate.ok) {
+    user.verified = false;
+    await saveUser(env, chatId, user);
     return sendMessage(
       env,
       chatId,
-      `✅ UID <code>${targetId}</code>-এর নতুন ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
+      `🔒 <b>বট ব্যবহার করতে আগে চ্যানেল দুটিতে জয়েন করুন!</b>\n\n` +
+        `১. <b>@Allotpactivity</b>\n` +
+        `২. <b>@allotpofficial</b>\n\n` +
+        `জয়েন করার পর নিচের <b>✅ জয়েন করেছি — ভেরিফাই করুন</b> বাটনে চাপুন।`,
+      forceJoinKeyboard()
     );
   }
 
-  // Pending input হ্যান্ডলিং (Service Search / Deposit amount / Broadcast message)
+  if (!user.verified) {
+    user.verified = true;
+    await saveUser(env, chatId, user);
+    await finalizeReferralJoinIfNeeded(env, user);
+  }
+
+  // Admin কমান্ডসমূহ (সেশন লগইন থাকলে)
+  if (isAdmin(chatId) && (await isAdminSessionActive(env, chatId))) {
+    if (text.startsWith("/addbal ")) {
+      const [, targetId, amountStr] = text.split(/\s+/);
+      const amt = parseFloat(amountStr);
+      if (!targetId || isNaN(amt)) {
+        return sendMessage(env, chatId, "ব্যবহার: <code>/addbal UID 2.00</code>");
+      }
+      const target = await getUser(env, targetId);
+      target.balanceUsd = Number((Number(target.balanceUsd || 0) + amt).toFixed(4));
+      if (amt > 0) {
+        target.totalDepositedUsd = Number((Number(target.totalDepositedUsd || 0) + amt).toFixed(4));
+        await grantReferralBonusIfEligible(env, target);
+      }
+      await saveUser(env, targetId, target);
+      await sendMessage(
+        env,
+        targetId,
+        `💳 <b>ব্যালেন্স যুক্ত হয়েছে!</b>\n\n• যুক্ত: <b>+$${amt.toFixed(4)}</b>\n• বর্তমান ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
+      );
+      return sendMessage(env, chatId, `✅ UID <code>${Number(targetId)}</code>-এর ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`);
+    }
+
+    if (text.startsWith("/setbal ")) {
+      const [, targetId, amountStr] = text.split(/\s+/);
+      const amt = parseFloat(amountStr);
+      if (!targetId || isNaN(amt) || amt < 0) {
+        return sendMessage(env, chatId, "ব্যবহার: <code>/setbal UID 5.00</code>");
+      }
+      const target = await getUser(env, targetId);
+      target.balanceUsd = Number(amt.toFixed(4));
+      await saveUser(env, targetId, target);
+      return sendMessage(env, chatId, `✅ UID <code>${Number(targetId)}</code>-এর ব্যালেন্স সেট হয়েছে: <b>$${target.balanceUsd.toFixed(4)}</b>`);
+    }
+  }
+
+  // Pending input হ্যান্ডলিং
   if (user.pendingAction && !text.startsWith("/")) {
-    if (user.pendingAction.type === "search_service") {
+    const pType = user.pendingAction.type;
+
+    if (pType === "admin_passcode") {
+      if (!isAdmin(chatId)) {
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        return;
+      }
+      if (text === ADMIN_PASSCODE) {
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        await setAdminSession(env, chatId, true);
+        return renderAdminPanel(env, chatId, null);
+      }
+      return sendMessage(env, chatId, "❌ ভুল পাসওয়ার্ড! আবার চেষ্টা করুন বা /start লিখুন।");
+    }
+
+    if (pType === "search_service") {
       const targetMsgId = user.pendingAction.messageId;
       user.pendingAction = null;
       user.draft = { ...(user.draft || {}), serviceSearch: text };
@@ -396,31 +732,80 @@ async function handleMessage(msg, env) {
       return;
     }
 
-    if (user.pendingAction.type === "deposit_amount") {
-      const amt = parseFloat(text);
-      if (isNaN(amt) || amt <= 0) {
-        return sendMessage(env, chatId, "⚠️ সঠিক USD পরিমাণ লিখুন (যেমন: <code>2.00</code>):");
+    if (pType === "deposit_amount") {
+      const methodKey = user.pendingAction.method || "usdt_bep20";
+      const method = PAYMENT_METHODS[methodKey] || PAYMENT_METHODS.usdt_bep20;
+      const settings = await getSettings(env);
+      const rawAmt = parseFloat(text);
+
+      if (isNaN(rawAmt) || rawAmt <= 0) {
+        return sendMessage(env, chatId, "⚠️ সঠিক পরিমাণ লিখুন (যেমন: <code>5</code> বা <code>150</code>):");
       }
+
+      let usdAmt = 0;
+      let displayAmt = "";
+
+      if (method.currency === "USD") {
+        if (rawAmt < settings.minUsdt) {
+          return sendMessage(env, chatId, `⚠️ সর্বনিম্ন ডিপোজিট <b>$${settings.minUsdt}</b>। এর বেশি বা সমান পরিমাণ লিখুন:`);
+        }
+        usdAmt = Number(rawAmt.toFixed(4));
+        displayAmt = `$${rawAmt.toFixed(2)}`;
+      } else {
+        if (rawAmt < settings.minBdt) {
+          return sendMessage(env, chatId, `⚠️ সর্বনিম্ন ডিপোজিট <b>৳${settings.minBdt}</b>। এর বেশি বা সমান পরিমাণ লিখুন:`);
+        }
+        usdAmt = Number((rawAmt / Number(settings.usdtToBdtRate || 130)).toFixed(4));
+        displayAmt = `৳${rawAmt.toFixed(0)} (~$${usdAmt.toFixed(2)})`;
+      }
+
+      user.pendingAction = { type: "deposit_txid", methodKey, usdAmt, displayAmt };
+      await saveUser(env, chatId, user);
+
+      return sendMessage(
+        env,
+        chatId,
+        `🧾 <b>পেমেন্ট সম্পন্ন করে TxID / Sender নম্বর লিখুন</b>\n\n` +
+          `• মেথড: <b>${escapeHtml(method.title)}</b>\n` +
+          `• পরিমাণ: <b>${displayAmt}</b>\n` +
+          `• প্রাপক: ${method.details}\n\n` +
+          `পেমেন্ট করার পর <b>TxID / TrxID / Sender Number</b> লিখে পাঠান:`
+      );
+    }
+
+    if (pType === "deposit_txid") {
+      const { methodKey, usdAmt, displayAmt } = user.pendingAction;
+      const method = PAYMENT_METHODS[methodKey] || PAYMENT_METHODS.usdt_bep20;
+      const txRef = text;
+
       user.pendingAction = null;
       await saveUser(env, chatId, user);
 
       await sendMessage(
         env,
         chatId,
-        `✅ <b>$${amt.toFixed(2)}</b> ডিপোজিট রিকোয়েস্ট জমা হয়েছে!\nআপনার UID: <code>${chatId}</code>\nঅ্যাডমিন যাচাই করে ব্যালেন্স যুক্ত করবেন।`,
-        mainMenuKeyboard(chatId)
+        `✅ <b>ডিপোজিট রিকোয়েস্ট সাবমিট হয়েছে!</b>\n\n` +
+          `• মেথড: <b>${escapeHtml(method.title)}</b>\n` +
+          `• পরিমাণ: <b>${displayAmt}</b>\n` +
+          `• রেফারেন্স: <code>${escapeHtml(txRef)}</code>\n` +
+          `• স্ট্যাটাস: <b>Pending Approval</b>`,
+        mainInlineKeyboard()
       );
 
       for (const adminId of ADMIN_IDS) {
         await sendMessage(
           env,
           adminId,
-          `📥 <b>নতুন Deposit Request</b>\n\n• ইউজার: <b>${escapeHtml(firstName)}</b> (<code>${chatId}</code>)\n• পরিমাণ: <b>$${amt.toFixed(2)}</b>`,
+          `📥 <b>নতুন Deposit Request</b>\n\n` +
+            `• ইউজার: <b>${escapeHtml(firstName)}</b> (<code>${chatId}</code>)\n` +
+            `• মেথড: <b>${escapeHtml(method.title)}</b>\n` +
+            `• পরিমাণ: <b>${displayAmt}</b>\n` +
+            `• TxID / Ref: <code>${escapeHtml(txRef)}</code>`,
           {
             inline_keyboard: [
               [
-                { text: "✅ Approve", callback_data: `adm:dep_ok:${chatId}:${amt}` },
-                { text: "❌ Reject", callback_data: `adm:dep_no:${chatId}:${amt}` },
+                { text: "✅ Approve", callback_data: `adm:dep_ok:${chatId}:${usdAmt}` },
+                { text: "❌ Reject", callback_data: `adm:dep_no:${chatId}:${usdAmt}` },
               ],
             ],
           }
@@ -429,25 +814,106 @@ async function handleMessage(msg, env) {
       return;
     }
 
-    if (user.pendingAction.type === "broadcast" && isAdmin(chatId)) {
-      user.pendingAction = null;
-      await saveUser(env, chatId, user);
-
-      const idxRaw = await env.BOT_DB.get("index:users");
-      const allIds = idxRaw ? JSON.parse(idxRaw) : [];
-      let sent = 0;
-
-      for (const uid of allIds) {
-        const res = await sendMessage(env, uid, `📢 <b>অ্যানাউন্সমেন্ট</b>\n\n${escapeHtml(text)}`);
-        if (res.ok) sent++;
+    // Admin pending actions
+    if (isAdmin(chatId) && (await isAdminSessionActive(env, chatId))) {
+      if (pType === "set_rate") {
+        const rate = parseFloat(text);
+        if (isNaN(rate) || rate <= 0) {
+          return sendMessage(env, chatId, "⚠️ সঠিক BDT রেট লিখুন (যেমন: <code>130</code> বা <code>132</code>):");
+        }
+        const settings = await getSettings(env);
+        settings.usdtToBdtRate = rate;
+        await saveSettings(env, settings);
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        return sendMessage(env, chatId, `✅ নতুন USDT রেট সেট হয়েছে: <b>1 USDT = ৳${rate}</b>`, {
+          inline_keyboard: [[{ text: "⬅️ Admin Panel", callback_data: "adm:panel" }]],
+        });
       }
 
-      return sendMessage(
-        env,
-        chatId,
-        `✅ ব্রডকাস্ট সম্পন্ন: <b>${sent}</b> জন ইউজারের কাছে মেসেজ পৌঁছেছে।`,
-        mainMenuKeyboard(chatId)
-      );
+      if (pType === "set_min") {
+        const parts = text.split(/[\s,/]+/).filter(Boolean);
+        const minUsd = parseFloat(parts[0]);
+        const minBdt = parseFloat(parts[1]);
+        if (isNaN(minUsd) || isNaN(minBdt) || minUsd <= 0 || minBdt <= 0) {
+          return sendMessage(env, chatId, "⚠️ লিখুন: <code>0.5 100</code> (প্রথমে Min USD, তারপর Min BDT)");
+        }
+        const settings = await getSettings(env);
+        settings.minUsdt = minUsd;
+        settings.minBdt = minBdt;
+        await saveSettings(env, settings);
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        return sendMessage(env, chatId, `✅ Min Limit আপডেট হয়েছে: <b>$${minUsd}</b> / <b>৳${minBdt}</b>`, {
+          inline_keyboard: [[{ text: "⬅️ Admin Panel", callback_data: "adm:panel" }]],
+        });
+      }
+
+      if (pType === "ask_addbal") {
+        const [targetId, amtStr] = text.split(/\s+/);
+        const amt = parseFloat(amtStr);
+        if (!targetId || isNaN(amt)) {
+          return sendMessage(env, chatId, "⚠️ লিখুন: <code>UID 2.50</code>");
+        }
+        const target = await getUser(env, targetId);
+        target.balanceUsd = Number((Number(target.balanceUsd || 0) + amt).toFixed(4));
+        if (amt > 0) {
+          target.totalDepositedUsd = Number((Number(target.totalDepositedUsd || 0) + amt).toFixed(4));
+          await grantReferralBonusIfEligible(env, target);
+        }
+        await saveUser(env, targetId, target);
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+
+        await sendMessage(
+          env,
+          targetId,
+          `💳 <b>ব্যালেন্স যুক্ত হয়েছে!</b>\n\n• যুক্ত: <b>+$${amt.toFixed(4)}</b>\n• বর্তমান ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
+        );
+        return sendMessage(env, chatId, `✅ UID <code>${Number(targetId)}</code>-এর নতুন ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`, {
+          inline_keyboard: [[{ text: "⬅️ Admin Panel", callback_data: "adm:panel" }]],
+        });
+      }
+
+      if (pType === "ask_userinfo") {
+        const targetId = text.replace(/\D/g, "");
+        if (!targetId) {
+          return sendMessage(env, chatId, "⚠️ সঠিক User ID লিখুন:");
+        }
+        const target = await getUser(env, targetId);
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        return sendMessage(
+          env,
+          chatId,
+          `👤 <b>USER INFO</b>\n\n` +
+            `• নাম: <b>${escapeHtml(target.firstName || "User")}</b>\n` +
+            `• UID: <code>${Number(target.id)}</code>\n` +
+            `• ব্যালেন্স: <code>$${Number(target.balanceUsd || 0).toFixed(4)}</code>\n` +
+            `• মোট ডিপোজিট: <code>$${Number(target.totalDepositedUsd || 0).toFixed(4)}</code>\n` +
+            `• মোট খরচ: <code>$${Number(target.totalSpentUsd || 0).toFixed(4)}</code>\n` +
+            `• রেফার: <code>${Number(target.referralCount || 0)}</code>`,
+          { inline_keyboard: [[{ text: "⬅️ Admin Panel", callback_data: "adm:panel" }]] }
+        );
+      }
+
+      if (pType === "broadcast") {
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+
+        const idxRaw = await env.BOT_DB.get("index:users");
+        const allIds = idxRaw ? JSON.parse(idxRaw) : [];
+        let sent = 0;
+
+        for (const uid of allIds) {
+          const res = await sendMessage(env, uid, `📢 <b>অ্যানাউন্সমেন্ট</b>\n\n${escapeHtml(text)}`);
+          if (res.ok) sent++;
+        }
+
+        return sendMessage(env, chatId, `✅ ব্রডকাস্ট সম্পন্ন: <b>${sent}</b> জন ইউজার পেয়েছে।`, {
+          inline_keyboard: [[{ text: "⬅️ Admin Panel", callback_data: "adm:panel" }]],
+        });
+      }
     }
   }
 
@@ -456,41 +922,52 @@ async function handleMessage(msg, env) {
     user.pendingAction = null;
     await saveUser(env, chatId, user);
 
-    const dashText = await renderDashboardText(user);
-    return sendMessage(env, chatId, dashText, mainMenuKeyboard(chatId));
-  }
-}
-
-async function grantReferralBonusIfEligible(env, buyerUser) {
-  if (buyerUser.referredBy && !buyerUser.referralRewarded && REFERRAL_BONUS_USD > 0) {
-    const refId = buyerUser.referredBy;
-    const referrer = await getUser(env, refId);
-    referrer.balanceUsd = Number((referrer.balanceUsd + REFERRAL_BONUS_USD).toFixed(4));
-    referrer.referralEarnedUsd = Number((referrer.referralEarnedUsd + REFERRAL_BONUS_USD).toFixed(4));
-    buyerUser.referralRewarded = true;
-    await saveUser(env, refId, referrer);
-    await sendMessage(
-      env,
-      refId,
-      `🎁 <b>রেফারেল বোনাস পেয়েছেন!</b>\n\nআপনার রেফারেল ইউজার সক্রিয় হওয়ায় আপনি <b>+$${REFERRAL_BONUS_USD.toFixed(4)}</b> পেয়েছেন!\nনতুন ব্যালেন্স: <b>$${referrer.balanceUsd.toFixed(4)}</b>`
-    );
+    const dashText = await renderDashboardText(env, user);
+    return sendMessage(env, chatId, dashText, mainInlineKeyboard());
   }
 }
 
 async function handleCallback(cb, env) {
-  const chatId = cb.message.chat.id;
+  const chatId = Number(cb.message.chat.id);
   const messageId = cb.message.message_id;
   const data = cb.data || "";
   const firstName = cb.from?.first_name || "User";
   const user = await getUser(env, chatId, null, firstName);
 
   try {
+    if (data === "forcejoin:verify") {
+      const gate = await checkForceJoin(env, chatId);
+      if (!gate.ok) {
+        return answerCallback(env, cb.id, `⚠️ আগে ${gate.missing} চ্যানেলে জয়েন করুন!`, true);
+      }
+      user.verified = true;
+      await saveUser(env, chatId, user);
+      await finalizeReferralJoinIfNeeded(env, user);
+
+      const dashText = await renderDashboardText(env, user);
+      await editMessage(env, chatId, messageId, dashText, mainInlineKeyboard());
+      return answerCallback(env, cb.id, "✅ চ্যানেল ভেরিফিকেশন সম্পন্ন!");
+    }
+
+    // ভেরিফাই না থাকলে বাকি বাটন ব্লক
+    const gate = await checkForceJoin(env, chatId);
+    if (!gate.ok) {
+      await editMessage(
+        env,
+        chatId,
+        messageId,
+        `🔒 <b>আগে দুটি চ্যানেলেই জয়েন করুন!</b>\n\n• <b>@Allotpactivity</b>\n• <b>@allotpofficial</b>`,
+        forceJoinKeyboard()
+      );
+      return answerCallback(env, cb.id, "⚠️ আগে চ্যানেলে জয়েন করুন!", true);
+    }
+
     if (data === "menu:main") {
       user.draft = {};
       user.pendingAction = null;
       await saveUser(env, chatId, user);
-      const dashText = await renderDashboardText(user);
-      await editMessage(env, chatId, messageId, dashText, mainMenuKeyboard(chatId));
+      const dashText = await renderDashboardText(env, user);
+      await editMessage(env, chatId, messageId, dashText, mainInlineKeyboard());
       return answerCallback(env, cb.id);
     }
 
@@ -503,10 +980,10 @@ async function handleCallback(cb, env) {
         `👤 <b>MY ACCOUNT PROFILE</b>\n` +
         `╔════════════════════╗\n` +
         `║ • নাম: <b>${escapeHtml(user.firstName || "User")}</b>\n` +
-        `║ • UID: <code>${chatId}</code>\n` +
-        `║ • ব্যালেন্স: <code>$${user.balanceUsd.toFixed(4)}</code>\n` +
-        `║ • মোট ডিপোজিট: <code>$${Number(user.totalDepositedUsd || 0).toFixed(4)}</code>\n` +
-        `║ • মোট খরচ: <code>$${Number(user.totalSpentUsd || 0).toFixed(4)}</code>\n` +
+        `║ • UID: <code>${Number(user.id)}</code>\n` +
+        `║ • ব্যালেন্স: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>\n` +
+        `║ • ডিপোজিট: <code>$${Number(user.totalDepositedUsd || 0).toFixed(4)}</code>\n` +
+        `║ • খরচ: <code>$${Number(user.totalSpentUsd || 0).toFixed(4)}</code>\n` +
         `║ • অর্ডার: <b>${list.length}</b> (সক্রিয় <b>${active}</b> | সম্পন্ন <b>${completed}</b>)\n` +
         `╚════════════════════╝`;
 
@@ -524,33 +1001,52 @@ async function handleCallback(cb, env) {
     }
 
     if (data === "menu:deposit") {
-      const text =
-        `💳 <b>DEPOSIT BALANCE</b>\n` +
-        `╔════════════════════╗\n` +
-        `║ • ব্যালেন্স: <code>$${user.balanceUsd.toFixed(4)}</code>\n` +
-        `║ • আপনার UID: <code>${chatId}</code>\n` +
-        `╚════════════════════╝\n` +
-        `নিচের বাটনে চাপ দিয়ে কত USD ডিপোজিট করতে চান তা লিখুন।`;
-
-      const kb = {
-        inline_keyboard: [
-          [{ text: "✍️ Request Deposit Amount", callback_data: "deposit:ask" }],
-          [{ text: "⬅️ Main Dashboard", callback_data: "menu:main" }],
-        ],
-      };
-      await editMessage(env, chatId, messageId, text, kb);
+      await renderDepositMenu(env, chatId, messageId, user);
       return answerCallback(env, cb.id);
     }
 
-    if (data === "deposit:ask") {
-      user.pendingAction = { type: "deposit_amount" };
+    if (data.startsWith("dep:method:")) {
+      const methodKey = data.split(":")[2];
+      const method = PAYMENT_METHODS[methodKey];
+      if (!method) return answerCallback(env, cb.id);
+
+      const settings = await getSettings(env);
+      const minLabel = method.currency === "USD" ? `$${settings.minUsdt}` : `৳${settings.minBdt}`;
+      const rateLine = method.currency === "BDT" ? `\n║ • রেট: <code>1$ = ৳${settings.usdtToBdtRate}</code>` : "";
+
+      const text =
+        `${method.title} <b>DEPOSIT INFO</b>\n` +
+        `╔════════════════════╗\n` +
+        `║ • মাধ্যম: <b>${escapeHtml(method.network)}</b>\n` +
+        `║ • সর্বনিম্ন: <code>${minLabel}</code>${rateLine}\n` +
+        `╚════════════════════╝\n` +
+        `📌 <b>পেমেন্ট ঠিকানা:</b>\n${method.details}\n\n` +
+        `নিচের বাটনে চেপে কত পরিমাণ পাঠাচ্ছেন তা লিখুন।`;
+
+      await editMessage(env, chatId, messageId, text, {
+        inline_keyboard: [
+          [{ text: "✍️ পরিমাণ লিখুন", callback_data: `dep:enter_amt:${methodKey}` }],
+          [{ text: "⬅️ অন্য মেথড", callback_data: "menu:deposit" }],
+        ],
+      });
+      return answerCallback(env, cb.id);
+    }
+
+    if (data.startsWith("dep:enter_amt:")) {
+      const methodKey = data.split(":")[2];
+      const method = PAYMENT_METHODS[methodKey] || PAYMENT_METHODS.usdt_bep20;
+      const settings = await getSettings(env);
+      const exText = method.currency === "USD" ? `<code>${settings.minUsdt}</code> বা <code>5</code>` : `<code>${settings.minBdt}</code> বা <code>500</code>`;
+
+      user.pendingAction = { type: "deposit_amount", method: methodKey };
       await saveUser(env, chatId, user);
+
       await editMessage(
         env,
         chatId,
         messageId,
-        "💵 আপনি কত <b>USD</b> ডিপোজিট করতে চান তা সংখ্যা লিখে পাঠান (যেমন: <code>5.00</code>):",
-        { inline_keyboard: [[{ text: "❌ বাতিল করুন", callback_data: "menu:deposit" }]] }
+        `💵 <b>${escapeHtml(method.title)}</b>-এ কত <b>${method.currency}</b> পাঠাচ্ছেন তা লিখুন (যেমন: ${exText}):`,
+        { inline_keyboard: [[{ text: "❌ বাতিল", callback_data: `dep:method:${methodKey}` }]] }
       );
       return answerCallback(env, cb.id);
     }
@@ -559,12 +1055,12 @@ async function handleCallback(cb, env) {
       const me = await tgApi(env, "getMe", {});
       const meJson = await me.json();
       const botUser = meJson?.result?.username || "";
-      const refLink = botUser ? `https://t.me/${botUser}?start=ref_${chatId}` : `ref_${chatId}`;
+      const refLink = botUser ? `https://t.me/${botUser}?start=ref_${Number(user.id)}` : `ref_${Number(user.id)}`;
 
       const text =
         `🎁 <b>REFER & EARN PROGRAM</b>\n` +
         `╔════════════════════╗\n` +
-        `║ • মোট রেফার: <b>${user.referralCount || 0}</b> জন\n` +
+        `║ • মোট রেফার: <b>${Number(user.referralCount || 0)}</b> জন\n` +
         `║ • মোট আয়: <b>$${Number(user.referralEarnedUsd || 0).toFixed(4)}</b>\n` +
         `║ • বোনাস/রেফার: <b>+$${REFERRAL_BONUS_USD.toFixed(4)}</b>\n` +
         `╚════════════════════╝\n` +
@@ -576,25 +1072,7 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    if (data === "menu:info") {
-      const fx = await smscodeFetch(env, "/catalog/exchange-rate");
-      const marginPct = Math.round((PROFIT_MULTIPLIER - 1) * 100);
-      const text =
-        `📊 <b>RATES & SYSTEM INFO</b>\n` +
-        `╔════════════════════╗\n` +
-        `║ • API: <code>v2 Live</code>\n` +
-        `║ • USD/IDR: <code>${fx?.rate || "N/A"}</code>\n` +
-        `║ • সার্ভিস মার্জিন: <code>+${marginPct}%</code>\n` +
-        `║ • রিফান্ড: অটো-রিফান্ড সক্রিয়\n` +
-        `╚════════════════════╝`;
-
-      await editMessage(env, chatId, messageId, text, {
-        inline_keyboard: [[{ text: "⬅️ Main Dashboard", callback_data: "menu:main" }]],
-      });
-      return answerCallback(env, cb.id);
-    }
-
-    // ধাপ ১/৪: দেশ সিলেকশন (Prev/Next পেজিনেশনসহ)
+    // ধাপ ১/৪: দেশ সিলেকশন
     if (data === "menu:buy" || data.startsWith("buy:countries:")) {
       const page = data.startsWith("buy:countries:") ? Number(data.split(":")[2]) : 0;
       const perPage = 10;
@@ -617,12 +1095,8 @@ async function handleCallback(cb, env) {
       }
 
       const navRow = [];
-      if (safePage > 0) {
-        navRow.push({ text: "◀️ Prev", callback_data: `buy:countries:${safePage - 1}` });
-      }
-      if (safePage < totalPages - 1) {
-        navRow.push({ text: "Next ▶️", callback_data: `buy:countries:${safePage + 1}` });
-      }
+      if (safePage > 0) navRow.push({ text: "◀️ Prev", callback_data: `buy:countries:${safePage - 1}` });
+      if (safePage < totalPages - 1) navRow.push({ text: "Next ▶️", callback_data: `buy:countries:${safePage + 1}` });
       if (navRow.length) rows.push(navRow);
       rows.push([{ text: "🏠 Main Dashboard", callback_data: "menu:main" }]);
 
@@ -636,7 +1110,7 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    // ধাপ ২/৪: দেশ সিলেক্ট হলে সার্ভিস তালিকা ও সার্চ
+    // ধাপ ২/৪: দেশ সিলেক্ট হলে সার্ভিস তালিকা
     if (data.startsWith("buy:country:")) {
       const countryId = Number(data.split(":")[2]);
       const countries = await smscodeFetch(env, "/catalog/countries");
@@ -664,7 +1138,7 @@ async function handleCallback(cb, env) {
         env,
         chatId,
         messageId,
-        `🔍 <b>সার্ভিস খুঁজুন</b>\n\nআপনি কোন সার্ভিস বা অ্যাপের OTP চাচ্ছেন তার নাম লিখে পাঠান (যেমন: <code>Telegram</code>, <code>WhatsApp</code>, <code>Google</code>):`,
+        `🔍 <b>সার্ভিস খুঁজুন</b>\n\nসার্ভিসের নাম লিখে পাঠান (যেমন: <code>Telegram</code>, <code>WhatsApp</code>):`,
         { inline_keyboard: [[{ text: "⬅️ সার্ভিস তালিকায় ফিরুন", callback_data: "buy:services:0" }]] }
       );
       return answerCallback(env, cb.id);
@@ -721,7 +1195,7 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    // ধাপ ৪/৪: প্রোডাক্ট তালিকা
+    // ধাপ ৪/৪: প্রোডাক্ট তালিকা (সংক্ষিপ্ত ও পরিষ্কার বাটন: "🇺🇸 USA — $0.1278 (596 stk)")
     if (data.startsWith("buy:op:")) {
       const parts = data.split(":");
       const opParam = parts[2];
@@ -731,7 +1205,7 @@ async function handleCallback(cb, env) {
       user.draft = { ...(user.draft || {}), operatorId, operatorName: opLabel };
       await saveUser(env, chatId, user);
 
-      const { countryId, platformId } = user.draft;
+      const { countryId, platformId, countryName = "Country" } = user.draft;
       let query = `/catalog/products?country_id=${countryId}&platform_id=${platformId}&limit=10&page=1`;
       if (operatorId !== null) query += `&operator_id=${operatorId}`;
 
@@ -759,9 +1233,10 @@ async function handleCallback(cb, env) {
       const rows = [];
       for (const p of list.slice(0, 8)) {
         const { finalUsd } = calcUserPrice(p.price);
+        const shortLoc = p.name && p.name.length <= 18 ? p.name : countryName;
         rows.push([
           {
-            text: `👁️ ${p.name} — $${finalUsd.toFixed(4)} (${p.available} stk)`,
+            text: `${shortLoc} — $${finalUsd.toFixed(4)} (${p.available} stk)`,
             callback_data: `buy:preview:${p.id}:${finalUsd}:${p.available}`,
           },
         ]);
@@ -772,23 +1247,23 @@ async function handleCallback(cb, env) {
         env,
         chatId,
         messageId,
-        `💎 <b>ধাপ ৪/৪: প্রোডাক্ট প্রিভিউ দেখতে চাপুন</b>\n` +
+        `💎 <b>ধাপ ৪/৪: অপশন সিলেক্ট করুন</b>\n` +
           `📲 সার্ভিস: <b>${escapeHtml(user.draft.serviceName || "")}</b> | 📡 <b>${escapeHtml(opLabel)}</b>\n` +
-          `💰 আপনার ব্যালেন্স: <code>$${user.balanceUsd.toFixed(4)}</code>`,
+          `💰 ব্যালেন্স: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>`,
         { inline_keyboard: rows }
       );
       return answerCallback(env, cb.id);
     }
 
-    // প্রিভিউ কার্ড (কেনার আগে সম্পূর্ণ তথ্য ও দাম যাচাই)
+    // প্রিভিউ কার্ড (শুধুমাত্র বটের চূড়ান্ত দাম দেখানো হয়েছে)
     if (data.startsWith("buy:preview:")) {
       const [, , productIdStr, quotedPriceStr, availStr] = data.split(":");
       const productId = Number(productIdStr);
       const userPrice = Number(quotedPriceStr);
       const available = Number(availStr || 0);
-      const { countryName = "N/A", serviceName = "N/A", operatorName = "Any", platformId } = user.draft || {};
-      const afterBal = Number((user.balanceUsd - userPrice).toFixed(4));
-      const enough = user.balanceUsd >= userPrice;
+      const { countryName = "N/A", serviceName = "N/A", operatorName = "Any" } = user.draft || {};
+      const afterBal = Number((Number(user.balanceUsd || 0) - userPrice).toFixed(4));
+      const enough = Number(user.balanceUsd || 0) >= userPrice;
 
       const text =
         `🧾 <b>ORDER PREVIEW CARD</b>\n` +
@@ -798,8 +1273,8 @@ async function handleCallback(cb, env) {
         `║ 📡 অপারেটর: <b>${escapeHtml(operatorName)}</b>\n` +
         `║ 📦 স্টক: <code>${available}</code>টি নম্বর\n` +
         `║ 💵 মূল্য: <code>$${userPrice.toFixed(4)}</code>\n` +
-        `║ 💰 বর্তমান ব্যালেন্স: <code>$${user.balanceUsd.toFixed(4)}</code>\n` +
-        `║ 📉 কেনার পর থাকবে: <code>$${afterBal.toFixed(4)}</code>\n` +
+        `║ 💰 ব্যালেন্স: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>\n` +
+        `║ 📉 কেনার পর: <code>$${afterBal.toFixed(4)}</code>\n` +
         `╚════════════════════╝\n` +
         (enough
           ? "✅ ব্যালেন্স পর্যাপ্ত আছে। নম্বর নিতে <b>⚡ Confirm & Buy</b> চাপুন।"
@@ -810,7 +1285,12 @@ async function handleCallback(cb, env) {
           enough
             ? [{ text: `⚡ Confirm & Buy ($${userPrice.toFixed(4)})`, callback_data: `buy:confirm:${productId}:${userPrice}` }]
             : [{ text: "💳 Deposit Balance", callback_data: "menu:deposit" }],
-          [{ text: "⬅️ আগের তালিকায় ফিরুন", callback_data: `buy:op:${user.draft?.operatorId ?? "any"}:${encodeURIComponent(operatorName.slice(0, 18))}` }],
+          [
+            {
+              text: "⬅️ আগের তালিকা",
+              callback_data: `buy:op:${user.draft?.operatorId ?? "any"}:${encodeURIComponent(String(operatorName).slice(0, 18))}`,
+            },
+          ],
           [{ text: "🏠 Main Dashboard", callback_data: "menu:main" }],
         ],
       };
@@ -819,13 +1299,13 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    // অর্ডার কনফার্ম ও নম্বর ইস্যু
+    // অর্ডার কনফার্ম ও নম্বর ইস্যু + Activity Channel পোস্ট
     if (data.startsWith("buy:confirm:")) {
       const [, , productIdStr, quotedPriceStr] = data.split(":");
       const productId = Number(productIdStr);
       const userPrice = Number(quotedPriceStr);
 
-      if (user.balanceUsd < userPrice) {
+      if (Number(user.balanceUsd || 0) < userPrice) {
         return answerCallback(env, cb.id, "❌ ব্যালেন্স অপর্যাপ্ত! আগে Deposit করুন।", true);
       }
 
@@ -843,15 +1323,17 @@ async function handleCallback(cb, env) {
       if (!created?.id) throw new Error("অর্ডার তৈরি করা যায়নি।");
 
       const actualPrice = calcUserPrice(created.amount).finalUsd || userPrice;
-      if (user.balanceUsd < actualPrice) {
+      if (Number(user.balanceUsd || 0) < actualPrice) {
         throw new Error("ব্যালেন্স অপর্যাপ্ত।");
       }
 
-      user.balanceUsd = Number((user.balanceUsd - actualPrice).toFixed(4));
+      user.balanceUsd = Number((Number(user.balanceUsd || 0) - actualPrice).toFixed(4));
       user.totalSpentUsd = Number((Number(user.totalSpentUsd || 0) + actualPrice).toFixed(4));
       user.orders[created.id] = {
         id: created.id,
         phone: created.phone_number,
+        service: user.draft?.serviceName || "Service",
+        country: user.draft?.countryName || "Country",
         status: created.status || "ACTIVE",
         otpCode: created.otp_code || null,
         otpMessage: created.otp_message || null,
@@ -862,14 +1344,27 @@ async function handleCallback(cb, env) {
       await saveUser(env, chatId, user);
       await mapOrderToUser(env, created.id, chatId);
 
+      // Activity Channel-এ সুন্দর ডিটেইলসসহ পোস্ট
+      await postActivityLog(
+        env,
+        `🛒 <b>NEW NUMBER PURCHASED</b>\n` +
+          `╔════════════════════╗\n` +
+          `║ 👤 ইউজার: <b>${escapeHtml(firstName)}</b> (<code>${chatId}</code>)\n` +
+          `║ 🌍 দেশ: <b>${escapeHtml(user.draft?.countryName || "N/A")}</b>\n` +
+          `║ 📲 সার্ভিস: <b>${escapeHtml(user.draft?.serviceName || "N/A")}</b>\n` +
+          `║ 💵 মূল্য: <code>$${actualPrice.toFixed(4)}</code>\n` +
+          `║ 🆔 Order: <code>#${created.id}</code>\n` +
+          `╚════════════════════╝`
+      );
+
       const text =
         `🎉 <b>নম্বর সক্রিয় হয়েছে!</b>\n` +
         `╔════════════════════╗\n` +
         `║ 🆔 Order: <code>#${created.id}</code>\n` +
         `║ 📞 নম্বর: <code>${escapeHtml(created.phone_number)}</code>\n` +
         `║ 📊 স্ট্যাটাস: <b>${escapeHtml(created.status || "ACTIVE")}</b>\n` +
-        `║ 💵 কাটা হয়েছে: <code>$${actualPrice.toFixed(4)}</code>\n` +
-        `║ 💰 অবশিষ্ট: <code>$${user.balanceUsd.toFixed(4)}</code>\n` +
+        `║ 💵 মূল্য: <code>$${actualPrice.toFixed(4)}</code>\n` +
+        `║ 💰 অবশিষ্ট: <code>$${Number(user.balanceUsd || 0).toFixed(4)}</code>\n` +
         `╚════════════════════╝`;
 
       const kb = {
@@ -955,7 +1450,7 @@ async function handleCallback(cb, env) {
         env,
         chatId,
         messageId,
-        `♻️ <b>Reactivate Order #${orderId}</b>\n\nএকই নম্বরে নতুন কোডের চার্জ: <b>$${finalUsd.toFixed(4)}</b>`,
+        `♻️ <b>Reactivate Order #${orderId}</b>\n\nনতুন কোডের চার্জ: <b>$${finalUsd.toFixed(4)}</b>`,
         {
           inline_keyboard: [
             [{ text: `✅ Confirm Reactivate ($${finalUsd.toFixed(4)})`, callback_data: `order:react_do:${orderId}:${finalUsd}` }],
@@ -971,7 +1466,7 @@ async function handleCallback(cb, env) {
       const orderId = Number(orderIdStr);
       const charge = Number(priceStr);
 
-      if (user.balanceUsd < charge) {
+      if (Number(user.balanceUsd || 0) < charge) {
         return answerCallback(env, cb.id, "❌ Reactivate করার মতো ব্যালেন্স নেই!", true);
       }
 
@@ -983,7 +1478,7 @@ async function handleCallback(cb, env) {
 
       const child = Array.isArray(res?.orders) ? res.orders[0] : res;
       if (child?.id) {
-        user.balanceUsd = Number((user.balanceUsd - charge).toFixed(4));
+        user.balanceUsd = Number((Number(user.balanceUsd || 0) - charge).toFixed(4));
         user.orders[child.id] = {
           id: child.id,
           phone: child.phone_number,
@@ -1032,7 +1527,7 @@ async function handleCallback(cb, env) {
       const refund = saved?.chargedUsd || parseFloat(cancelRes?.refund_amount?.amount || "0");
 
       if (saved && !saved.refunded) {
-        user.balanceUsd = Number((user.balanceUsd + refund).toFixed(4));
+        user.balanceUsd = Number((Number(user.balanceUsd || 0) + refund).toFixed(4));
         saved.status = "CANCELED";
         saved.refunded = true;
         await saveUser(env, chatId, user);
@@ -1042,7 +1537,7 @@ async function handleCallback(cb, env) {
         env,
         chatId,
         messageId,
-        `🚫 <b>Order #${orderId} Canceled</b>\n\n• ফেরত ব্যালেন্স: <b>+$${refund.toFixed(4)}</b>\n• নতুন ব্যালেন্স: <b>$${user.balanceUsd.toFixed(4)}</b>`,
+        `🚫 <b>Order #${orderId} Canceled</b>\n\n• ফেরত ব্যালেন্স: <b>+$${refund.toFixed(4)}</b>\n• নতুন ব্যালেন্স: <b>$${Number(user.balanceUsd || 0).toFixed(4)}</b>`,
         { inline_keyboard: [[{ text: "🏠 Main Dashboard", callback_data: "menu:main" }]] }
       );
       return answerCallback(env, cb.id, "রিফান্ড সম্পন্ন হয়েছে");
@@ -1075,7 +1570,7 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    // All Orders History with pagination
+    // Order History
     if (data.startsWith("orders:list:")) {
       const page = Number(data.split(":")[2] || 0);
       const all = Object.values(user.orders || {}).reverse();
@@ -1111,70 +1606,130 @@ async function handleCallback(cb, env) {
       return answerCallback(env, cb.id);
     }
 
-    // Admin Command Center
-    if (data === "admin:home" && isAdmin(chatId)) {
-      const panelBal = await smscodeFetch(env, "/balance");
-      const idxRaw = await env.BOT_DB.get("index:users");
-      const totalUsers = idxRaw ? JSON.parse(idxRaw).length : 0;
-      const pAmt = panelBal?.balance?.amount || "0.00";
-
-      const text =
-        `🛡️ <b>ADMIN COMMAND CENTER</b>\n` +
-        `╔════════════════════╗\n` +
-        `║ • Admin UID: <code>${chatId}</code>\n` +
-        `║ • Panel Balance: <code>$${pAmt}</code>\n` +
-        `║ • মোট ইউজার: <code>${totalUsers}</code> জন\n` +
-        `║ • লাভের গুণক: <code>${PROFIT_MULTIPLIER}x</code>\n` +
-        `╚════════════════════╝\n` +
-        `ব্যালেন্স দিতে লিখুন: <code>/addbal USER_ID 1.00</code>`;
-
-      await editMessage(env, chatId, messageId, text, {
-        inline_keyboard: [
-          [{ text: "📢 Broadcast Message", callback_data: "adm:broadcast" }],
-          [{ text: "⬅️ Main Dashboard", callback_data: "menu:main" }],
-        ],
-      });
-      return answerCallback(env, cb.id);
-    }
-
-    if (data === "adm:broadcast" && isAdmin(chatId)) {
-      user.pendingAction = { type: "broadcast" };
-      await saveUser(env, chatId, user);
-      await editMessage(
-        env,
-        chatId,
-        messageId,
-        "📢 সকল ইউজারকে পাঠানোর জন্য মেসেজটি লিখে পাঠান:",
-        { inline_keyboard: [[{ text: "❌ বাতিল", callback_data: "admin:home" }]] }
-      );
-      return answerCallback(env, cb.id);
-    }
-
-    if ((data.startsWith("adm:dep_ok:") || data.startsWith("adm:dep_no:")) && isAdmin(chatId)) {
-      const [, action, targetId, amtStr] = data.split(":");
-      const amt = parseFloat(amtStr);
-      const target = await getUser(env, targetId);
-
-      if (action === "dep_ok") {
-        target.balanceUsd = Number((target.balanceUsd + amt).toFixed(4));
-        target.totalDepositedUsd = Number((Number(target.totalDepositedUsd || 0) + amt).toFixed(4));
-        await grantReferralBonusIfEligible(env, target);
-        await saveUser(env, targetId, target);
-        await sendMessage(
-          env,
-          targetId,
-          `✅ <b>আপনার $${amt.toFixed(2)} ডিপোজিট অনুমোদিত হয়েছে!</b>\nনতুন ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
-        );
-        await editMessage(env, chatId, messageId, `✅ UID <code>${targetId}</code>-কে <b>$${amt.toFixed(2)}</b> দেওয়া হয়েছে।`);
-      } else {
-        await sendMessage(
-          env,
-          targetId,
-          `❌ আপনার <b>$${amt.toFixed(2)}</b> ডিপোজিট রিকোয়েস্টটি বাতিল করা হয়েছে।`
-        );
-        await editMessage(env, chatId, messageId, `❌ UID <code>${targetId}</code>-এর রিকোয়েস্ট বাতিল করা হয়েছে।`);
+    // Admin Panel callbacks
+    if (data.startsWith("adm:")) {
+      if (!isAdmin(chatId) || !(await isAdminSessionActive(env, chatId))) {
+        return answerCallback(env, cb.id, "🔒 আগে /diptoadmin দিয়ে পাসওয়ার্ড দিন!", true);
       }
-      return answerCallback(env, cb.id);
+
+      if (data === "adm:panel") {
+        user.pendingAction = null;
+        await saveUser(env, chatId, user);
+        await renderAdminPanel(env, chatId, messageId);
+        return answerCallback(env, cb.id);
+      }
+
+      if (data === "adm:logout") {
+        await setAdminSession(env, chatId, false);
+        const dashText = await renderDashboardText(env, user);
+        await editMessage(env, chatId, messageId, dashText, mainInlineKeyboard());
+        return answerCallback(env, cb.id, "🔒 Admin Panel লক করা হয়েছে");
+      }
+
+      if (data === "adm:set_rate") {
+        const settings = await getSettings(env);
+        user.pendingAction = { type: "set_rate" };
+        await saveUser(env, chatId, user);
+        await editMessage(
+          env,
+          chatId,
+          messageId,
+          `💱 বর্তমান USDT রেট: <b>৳${settings.usdtToBdtRate}</b>\n\nনতুন BDT রেট লিখুন (যেমন: <code>132</code>):`,
+          { inline_keyboard: [[{ text: "⬅️ বাতিল", callback_data: "adm:panel" }]] }
+        );
+        return answerCallback(env, cb.id);
+      }
+
+      if (data === "adm:set_min") {
+        const settings = await getSettings(env);
+        user.pendingAction = { type: "set_min" };
+        await saveUser(env, chatId, user);
+        await editMessage(
+          env,
+          chatId,
+          messageId,
+          `📏 বর্তমান Min Limit: <b>$${settings.minUsdt}</b> / <b>৳${settings.minBdt}</b>\n\nনতুন Min USD এবং Min BDT লিখুন (যেমন: <code>0.5 100</code>):`,
+          { inline_keyboard: [[{ text: "⬅️ বাতিল", callback_data: "adm:panel" }]] }
+        );
+        return answerCallback(env, cb.id);
+      }
+
+      if (data === "adm:ask_addbal") {
+        user.pendingAction = { type: "ask_addbal" };
+        await saveUser(env, chatId, user);
+        await editMessage(
+          env,
+          chatId,
+          messageId,
+          "💰 ইউজার ID এবং USD পরিমাণ লিখুন (যেমন: <code>123456789 2.50</code>):",
+          { inline_keyboard: [[{ text: "⬅️ বাতিল", callback_data: "adm:panel" }]] }
+        );
+        return answerCallback(env, cb.id);
+      }
+
+      if (data === "adm:ask_userinfo") {
+        user.pendingAction = { type: "ask_userinfo" };
+        await saveUser(env, chatId, user);
+        await editMessage(
+          env,
+          chatId,
+          messageId,
+          "🔎 যে ইউজারের তথ্য দেখতে চান তার Telegram UID লিখুন:",
+          { inline_keyboard: [[{ text: "⬅️ বাতিল", callback_data: "adm:panel" }]] }
+        );
+        return answerCallback(env, cb.id);
+      }
+
+      if (data === "adm:broadcast") {
+        user.pendingAction = { type: "broadcast" };
+        await saveUser(env, chatId, user);
+        await editMessage(
+          env,
+          chatId,
+          messageId,
+          "📢 সকল ইউজারকে পাঠানোর মেসেজটি লিখে পাঠান:",
+          { inline_keyboard: [[{ text: "❌ বাতিল", callback_data: "adm:panel" }]] }
+        );
+        return answerCallback(env, cb.id);
+      }
+
+      if (data.startsWith("adm:dep_ok:") || data.startsWith("adm:dep_no:")) {
+        const [, action, targetId, amtStr] = data.split(":");
+        const amt = parseFloat(amtStr);
+        const target = await getUser(env, targetId);
+
+        if (action === "dep_ok") {
+          target.balanceUsd = Number((Number(target.balanceUsd || 0) + amt).toFixed(4));
+          target.totalDepositedUsd = Number((Number(target.totalDepositedUsd || 0) + amt).toFixed(4));
+          await grantReferralBonusIfEligible(env, target);
+          await saveUser(env, targetId, target);
+
+          await sendMessage(
+            env,
+            targetId,
+            `✅ <b>আপনার $${amt.toFixed(2)} ডিপোজিট অনুমোদিত হয়েছে!</b>\nনতুন ব্যালেন্স: <b>$${target.balanceUsd.toFixed(4)}</b>`
+          );
+
+          await postActivityLog(
+            env,
+            `💳 <b>NEW DEPOSIT APPROVED</b>\n` +
+              `╔════════════════════╗\n` +
+              `║ 👤 ইউজার: <b>${escapeHtml(target.firstName || "User")}</b> (<code>${Number(targetId)}</code>)\n` +
+              `║ 💵 পরিমাণ: <b>+$${amt.toFixed(2)}</b>\n` +
+              `╚════════════════════╝`
+          );
+
+          await editMessage(env, chatId, messageId, `✅ UID <code>${Number(targetId)}</code>-কে <b>+$${amt.toFixed(2)}</b> দেওয়া হয়েছে।`);
+        } else {
+          await sendMessage(
+            env,
+            targetId,
+            `❌ আপনার <b>$${amt.toFixed(2)}</b> ডিপোজিট রিকোয়েস্টটি বাতিল করা হয়েছে।`
+          );
+          await editMessage(env, chatId, messageId, `❌ UID <code>${Number(targetId)}</code>-এর রিকোয়েস্ট বাতিল করা হয়েছে।`);
+        }
+        return answerCallback(env, cb.id);
+      }
     }
 
     return answerCallback(env, cb.id);
